@@ -1030,7 +1030,7 @@ test('viewer: static, self-contained, works offline (no external URLs, fonts sel
   assert.match(page, /<label for="reply-input">Paste reply<\/label>/);
   assert.match(page, />Build my cards</);
   assert.match(page, />Or drop a ChatGPT \/ Claude export \(\.json \/ \.zip\)</);
-  assert.match(page, /npx llm-wrapped --serve/);
+  assert.match(page, /npx github:afloresep\/llm-wrapped/);
   assert.match(page, /<h1>Your year with AI, on twelve cards\.<\/h1>/);
   assert.match(page, /\(All 12 Cards\)/);
   assert.doesNotMatch(page + readFileSync(join(web_, 'styles.css'), 'utf8'), /ai-wrapped|AI Wrapped|eight cards|All 8 Cards/);
@@ -1091,7 +1091,7 @@ test('cli: --handle travels in the link; --serve serves the viewer and prints a 
   const plain = run();
   assert.equal(plain.status, 0, plain.stderr);
   assert.doesNotMatch(plain.stdout, /file:\/\//, 'no file:// link: browsers do not run modules from disk');
-  assert.match(plain.stdout, /^ {2}https:\/\/wrapped\.afloresep\.com\/#d=[A-Za-z0-9_-]+$/m, 'a plain run prints a link to the public viewer');
+  assert.match(plain.stdout, /^ {2}https:\/\/afloresep\.github\.io\/llm-wrapped\/#d=[A-Za-z0-9_-]+$/m, 'a plain run prints a link to the public viewer');
   assert.match(plain.stdout, /run again with --serve/);
   const fragment = (out) => /#d=([A-Za-z0-9_-]+)/.exec(out)[1];
   assert.equal(cli.unpackShare(await cli.decodeHash(fragment(plain.stdout))).handle, null);

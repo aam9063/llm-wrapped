@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 
 /** The public viewer: a static page. The share link carries its data after the #, so the host never sees it. */
-const DEFAULT_VIEWER = 'https://wrapped.afloresep.com/';
+const DEFAULT_VIEWER = 'https://afloresep.github.io/llm-wrapped/';
 
 const HELP = `llm-wrapped: your year with AI coding agents. Runs locally, uploads nothing.
 
