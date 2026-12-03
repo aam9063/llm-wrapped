@@ -1112,7 +1112,7 @@ test('cli: --handle travels in the link; --serve serves the viewer and prints a 
   assert.match(help, /default: https:\/\/wrapped\.afloresep\.com\)/);
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'llm-wrapped');
-  assert.deepEqual(pkg.bin, { 'llm-wrapped': './bin/llm-wrapped.mjs' });
+  assert.deepEqual(pkg.bin, { 'llm-wrapped': 'bin/llm-wrapped.mjs' });
   assert.ok(existsSync(join(ROOT, 'skills/llm-wrapped/SKILL.md')) && !existsSync(join(ROOT, 'skills/ai-wrapped')));
 
   // --serve keeps running: read the URL it prints, fetch the page, then stop it

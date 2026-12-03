@@ -1,10 +1,10 @@
 {
   "name": "llm-wrapped",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Your year with AI coding agents, computed locally. Zero uploads, zero dependencies.",
   "type": "module",
   "bin": {
-    "llm-wrapped": "./bin/llm-wrapped.mjs"
+    "llm-wrapped": "bin/llm-wrapped.mjs"
   },
   "exports": {
     ".": "./src/index.mjs",
