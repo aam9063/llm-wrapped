@@ -23,6 +23,8 @@ import { computeEconomyAndUnits } from '../web/src/core/economy.js';
 import { commentary, quizFor, judgeQuiz, QUIZ_CARDS } from '../web/src/story.js';
 import { DEMO_SHARE } from '../web/src/demo-data.js';
 import { zipStore } from '../web/src/export-png.js';
+import * as matrix from '../web/src/matrix.js';
+import { MATRIX_API } from '../web/src/matrix-config.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI = join(ROOT, 'bin/llm-wrapped.mjs');
@@ -1006,7 +1008,7 @@ test('demo data: invented, self-consistent and free of anything personal', () =>
 
 test('viewer: static, self-contained, works offline (no external URLs, fonts self-hosted)', () => {
   const web_ = join(ROOT, 'web');
-  for (const f of ['index.html', 'styles.css', 'src/main.js', 'src/hash.js', 'src/cards.js', 'src/story.js', 'src/export-png.js', 'src/web-import.js', 'src/demo-data.js', 'fonts/archivo-normal.woff2', 'fonts/archivo-italic.woff2', 'fonts/martianmono-normal.woff2']) {
+  for (const f of ['index.html', 'styles.css', 'src/main.js', 'src/hash.js', 'src/cards.js', 'src/story.js', 'src/export-png.js', 'src/web-import.js', 'src/demo-data.js', 'src/matrix.js', 'src/matrix-config.js', 'fonts/archivo-normal.woff2', 'fonts/archivo-italic.woff2', 'fonts/martianmono-normal.woff2']) {
     assert.ok(existsSync(join(web_, f)), `web/${f}`);
   }
   for (const font of readdirSync(join(web_, 'fonts'))) assert.equal(readFileSync(join(web_, 'fonts', font)).toString('latin1', 0, 4), 'wOF2', `${font} is a woff2 file`);
@@ -1017,6 +1019,7 @@ test('viewer: static, self-contained, works offline (no external URLs, fonts sel
     const code = readFileSync(join(web_, f), 'utf8');
     for (const [url] of code.matchAll(/https?:\/\/[^\s"'`<>)\\]+/g)) {
       if (f.startsWith('src/core/') || f === 'src/web-import.js' || f === 'src/hash.js') continue; // regexes and comments that mention URLs
+      if (f === 'src/matrix-config.js' && MATRIX_ORIGIN.test(url)) continue; // the opt-in Matrix API, pinned below
       assert.match(url, allowed, `${f} references ${url}`);
     }
     assert.doesNotMatch(code, /fonts\.googleapis|fonts\.gstatic|cdn\.|unpkg|jsdelivr/, `${f}: no CDN`);
@@ -1249,4 +1252,766 @@ test('security: viewer checks Host, ambiguous paths and symlinks before serving'
   } finally {
     await server.close();
   }
+});
+
+// ----------------------------------------------------------------------------- community matrix (opt-in)
+const MATRIX_ORIGIN = /^https:\/\/llm-wrapped-matrix\.[a-z0-9-]+\.workers\.dev$/;
+const SUBMIT_KEYS = ['year', 'handle', 'source', 'client_id', 'command', 'scale', 'loyalty', 'spend_usd', 'tokens_m', 'prompts', 'swears', 'please_count', 'impatient_count', 'night_pct', 'subagents', 'models_tried', 'survival_pct', 'top_provider'];
+const CLIENT = 'a'.repeat(32);
+/** The Worker's own validator, when the worker/ folder is present: the client and server agree on the wire. */
+async function workerValidate() {
+  const file = join(ROOT, 'worker/src/validate.js');
+  return existsSync(file) ? (await import(new URL('../worker/src/validate.js', import.meta.url))).validateSubmission : null;
+}
+/** A community dot as the API returns it. */
+function dot(id, { x = 0, y = 0, source = 'cli', ...rest } = {}) {
+  const c = { x, y, archetype: 'Hands-Off Boss' };
+  return { id, handle: null, source, command: c, scale: { ...c, archetype: 'Compute Goblin' }, loyalty: { ...c, archetype: 'SOTA Chaser' }, spend_usd: 0, tokens_m: 0, prompts: 100, swears: 0, please_count: 0, impatient_count: 0, night_pct: 0, subagents: 0, models_tried: 1, survival_pct: 50, top_provider: 'Claude', ...rest };
+}
+
+test('matrix: buildSubmission maps a CLI deck, a chat export and a memory estimate onto the exact submit body', async () => {
+  const validate = await workerValidate();
+  // CLI logs
+  const cliView = web.unpackShare(cli.packShare(payload, { handle: '@afloresep' }));
+  const a = matrix.buildSubmission(cliView, { clientId: CLIENT });
+  assert.deepEqual(Object.keys(a), SUBMIT_KEYS, 'exactly the documented fields, in order');
+  assert.equal(matrix.detectSource(cliView), 'cli');
+  assert.equal(a.source, 'cli');
+  assert.equal(a.year, 2026);
+  assert.equal(a.handle, '@afloresep');
+  assert.equal(a.client_id, CLIENT);
+  assert.deepEqual(a.command, { x: cliView.compass.command.x, y: cliView.compass.command.y, archetype: cliView.compass.command.archetype });
+  assert.deepEqual([a.scale.x, a.scale.y, a.scale.archetype], [cliView.compass.vibe.x, cliView.compass.vibe.y, cliView.compass.vibe.archetype], 'scale on the wire is the vibe compass');
+  assert.deepEqual([a.loyalty.x, a.loyalty.y, a.loyalty.archetype], [cliView.compass.stack.x, cliView.compass.stack.y, cliView.compass.stack.archetype], 'loyalty on the wire is the stack compass');
+  assert.equal(a.spend_usd, Math.round(cliView.totals.est_api_cost_usd));
+  assert.equal(a.tokens_m, Math.round(cliView.totals.total_tokens / 1e4) / 100);
+  assert.equal(a.prompts, cliView.talk?.prompts_audited || cliView.totals.human_prompts);
+  assert.equal(a.swears, cliView.swear_jar?.total_occurrences ?? 0);
+  assert.equal(a.night_pct, cliView.peak_chaos.night_owl_pct_22_06);
+  assert.equal(a.subagents, cliView.totals.subagents_spawned);
+  assert.equal(a.models_tried, cliView.totals.models_used);
+  assert.equal(a.survival_pct, cliView.survival_odds.odds_pct);
+  assert.ok(matrix.PROVIDERS.includes(a.top_provider));
+  for (const key of SUBMIT_KEYS.filter((k) => !['handle', 'source', 'client_id', 'command', 'scale', 'loyalty', 'top_provider'].includes(k))) assert.equal(typeof a[key], 'number', key);
+  // nothing private rides along: no project names, prompts, top commands or model names
+  const wire = JSON.stringify(a);
+  assert.ok(new TextEncoder().encode(wire).length < 600, `a small record (${wire.length} bytes)`);
+  for (const p of cliView.projects ?? []) assert.ok(!wire.includes(p.project), 'no project names');
+  for (const m of cliView.models) assert.ok(!wire.includes(m.display_name), 'no model names');
+  if (cliView.reflexes?.top_command) assert.ok(!wire.includes(`"${cliView.reflexes.top_command.phrase}"`), 'no prompt text');
+  // anonymous, and handles the Matrix would refuse, go out without a handle
+  assert.equal(matrix.buildSubmission(cliView, { anonymous: true, clientId: CLIENT }).handle, null);
+  assert.equal(matrix.buildSubmission(cliView, { handle: 'sam', clientId: CLIENT }).handle, '@sam');
+  for (const bad of ['a.b', 'dash-ed', 'admin', '<b>x</b>', 'x'.repeat(31)]) assert.equal(matrix.buildSubmission(cliView, { handle: bad, clientId: CLIENT }).handle, null, bad);
+  assert.equal(matrix.matrixHandle('@ok_name'), '@ok_name');
+  assert.equal(matrix.matrixHandle('a.b'), undefined, 'refused, so the dialog can say so');
+  assert.equal(matrix.matrixHandle(''), null);
+
+  // a ChatGPT export: no token bill, counted messages
+  const exp = importJson(chatgptExport()).view;
+  const b = matrix.buildSubmission(exp, { clientId: CLIENT });
+  assert.deepEqual(Object.keys(b), SUBMIT_KEYS);
+  assert.equal(b.source, 'export');
+  assert.equal(b.spend_usd, 0);
+  assert.equal(b.tokens_m, 0);
+  assert.ok(b.prompts > 0, 'prompts come from the export');
+  assert.equal(b.top_provider, 'ChatGPT');
+
+  // the phone path: an estimate from chat memory
+  const mem = parsePromptReply(fenced(REPLY), { now: NOW, handle: 'sam' }).view;
+  const c = matrix.buildSubmission(mem, { clientId: CLIENT });
+  assert.equal(c.source, 'memory');
+  assert.equal(c.handle, '@sam');
+  assert.equal(c.night_pct, 34);
+  assert.equal(c.swears, 17);
+  assert.equal(c.top_provider, 'ChatGPT');
+  assert.equal(c.command.archetype, 'Hands-Off Boss');
+
+  // the shapes named in the API brief are recognised too
+  assert.equal(matrix.detectSource({ webExport: { memoryEstimate: true } }), 'memory');
+  assert.equal(matrix.detectSource({ webExport: {} }), 'export');
+  assert.equal(matrix.detectSource({}), 'cli');
+  for (const [label, want] of [['Claude', 'Claude'], ['Codex', 'Codex'], ['Gemini', 'Gemini'], ['OpenCode', 'OpenCode'], ['Antigravity', 'Antigravity'], ['ChatGPT', 'ChatGPT'], ['T3 Code', 'Other'], [null, 'Other']]) assert.equal(matrix.normalizeProvider(label), want);
+
+  // a tampered archetype is replaced by the quadrant's own name, so the Worker never sees free text
+  const odd = structuredClone(cliView);
+  odd.compass.command = { x: 4, y: 4, archetype: '<script>' };
+  assert.equal(matrix.buildSubmission(odd, { clientId: CLIENT }).command.archetype, COMPASSES.command.quadrants['top-right']);
+  // the archetype always matches the rounded (x, y) actually sent, as the Worker derives it
+  odd.compass.command = { x: -0.04, y: 4, archetype: 'Hands-Off Boss' };
+  const edge = matrix.buildSubmission(odd, { clientId: CLIENT }).command;
+  assert.deepEqual(edge, { x: 0, y: 4, archetype: 'Backseat Driver' }, '-0.04 rounds to 0, which is the right-hand side');
+  assert.ok(!Object.is(edge.x, -0), 'no -0 on the wire');
+  if (validate) {
+    const v = validate(matrix.buildSubmission(odd, { clientId: CLIENT }));
+    assert.equal(v.value.command_archetype, edge.archetype, 'client and Worker agree on the quadrant');
+  }
+  assert.throws(() => matrix.buildSubmission(null, { clientId: CLIENT }), /load your own cards/);
+
+  if (validate) {
+    for (const [label, body] of [['cli', a], ['export', b], ['memory', c], ['demo', matrix.buildSubmission(web.unpackShare(DEMO_SHARE), { clientId: CLIENT })]]) {
+      const r = validate(body);
+      assert.ok(r.ok, `${label}: the Worker accepts it (${r.errors?.join('; ')})`);
+    }
+  }
+});
+
+test('matrix: percentiles come from the real dots, leave your own dot out, and wait for three', () => {
+  const pts = matrix.sanitizeMatrix({ points: [
+    dot('p1', { x: -5, y: -5, swears: 0, spend_usd: 10, please_count: 1, impatient_count: 9 }),
+    dot('p2', { x: 0, y: 2, swears: 1, spend_usd: 20, please_count: 2, impatient_count: 8 }),
+    dot('p3', { x: 5, y: 6, swears: 5, spend_usd: 30, please_count: 3, impatient_count: 7 }),
+    dot('p4', { x: 8, y: 9, swears: 9, spend_usd: 40, please_count: 9, impatient_count: 1 }),
+  ] }).points;
+  const mine = { id: 'me', command: { x: 6, y: -6 }, scale: { x: 0, y: 0 }, loyalty: { x: 0, y: 0 }, prompts: 100, swears: 6, please_count: 5, impatient_count: 5, spend_usd: 35 };
+  const pc = matrix.computePercentiles(mine, pts, 'command');
+  assert.equal(pc.n, 4);
+  assert.equal(pc.enough, true);
+  const by = Object.fromEntries(pc.items.map((it) => [it.key, it]));
+  assert.deepEqual([by.x.pct, by.x.label], [75, 'Further toward Micromanager than'], '3 of 4 sit further left');
+  assert.deepEqual([by.y.pct, by.y.label], [100, 'Further toward Polite than'], 'everyone else sits higher: told from the polite side');
+  assert.deepEqual([by.swear.pct, by.swear.label], [75, 'Swearier than']);
+  assert.deepEqual([by.polite.pct, by.polite.label], [75, 'More polite than'], 'ratio 1 beats 0.11, 0.25 and 0.43');
+  assert.deepEqual([by.spend.pct, by.spend.label], [75, 'Bigger compute bill than']);
+  assert.ok(pc.lines.includes('Swearier than 75% of plotted devs'));
+  // the same compass, read through the Worker's name for it
+  assert.deepEqual(matrix.computePercentiles(mine, pts, 'scale'), matrix.computePercentiles(mine, pts, 'vibe'));
+  assert.match(matrix.computePercentiles(mine, pts, 'vibe').items[0].label, /^Further toward (?:Shipper|Nerd) than$/);
+  // your own plotted dot never counts against you
+  const plotted = matrix.computePercentiles({ ...pts[3], id: 'p4' }, pts, 'command');
+  assert.equal(plotted.n, 3);
+  // small N: no numbers at all, so three people cannot be told apart
+  for (const few of [[], pts.slice(0, 1), pts.slice(0, 2)]) {
+    const r = matrix.computePercentiles(mine, few, 'command');
+    assert.equal(r.enough, false);
+    assert.deepEqual(r.lines, []);
+    assert.deepEqual(r.items, []);
+  }
+  assert.equal(matrix.computePercentiles(null, pts, 'command').enough, false);
+  // no spend (a chat export) means no spend line, rather than a fake "leaner than 100%"
+  assert.ok(!matrix.computePercentiles({ ...mine, spend_usd: 0 }, pts, 'command').items.some((it) => it.key === 'spend'));
+
+  // leaderboards follow the Worker's rules: active users only for rates, ties broken by the raw count
+  const boards = matrix.computeLeaderboards(pts);
+  assert.deepEqual(boards.sweariest.map((r) => r.id), ['p4', 'p3', 'p2']);
+  assert.deepEqual(boards.most_polite.map((r) => r.id), ['p4', 'p3', 'p2', 'p1']);
+  assert.deepEqual(boards.biggest_whales.map((r) => [r.rank, r.id, r.metric]), [[1, 'p4', '$40'], [2, 'p3', '$30'], [3, 'p2', '$20'], [4, 'p1', '$10']]);
+  assert.equal(boards.sweariest[0].metric, '9 per 100 prompts');
+  assert.equal(boards.sweariest[0].who, 'Anonymous');
+  assert.equal(boards.sweariest[0].source, 'CLI');
+  assert.deepEqual(boards.delegation, []);
+  assert.deepEqual(Object.keys(boards), matrix.BOARDS.map((b) => b.key));
+  // source filter: CLI logs, or chat exports and memory estimates together
+  const mixed = [dot('a'), dot('b', { source: 'export' }), dot('c', { source: 'memory' })];
+  assert.deepEqual(matrix.filterPoints(mixed, 'cli').map((p) => p.id), ['a']);
+  assert.deepEqual(matrix.filterPoints(mixed, 'chat').map((p) => p.id), ['b', 'c']);
+  assert.equal(matrix.filterPoints(mixed, 'all').length, 3);
+});
+
+test('matrix: the plot and the share card escape every string and draw the community and your dot', () => {
+  const evil = '<img src=x onerror=alert(1)>"\'&';
+  // straight from the API: bad ids are dropped, numbers clamped, strings allowlisted
+  const data = matrix.sanitizeMatrix({
+    year: 2026, total: 7, counts_by_source: { cli: 4, export: 2, memory: 1 },
+    medians: { command_x: 1.5, command_y: null, evil: 'x', 'bad key': 3 },
+    points: [
+      dot('ok-1', { x: -4, y: 3, handle: '@dev_one', swears: 4 }),
+      dot('ok-2', { x: 2, y: -1, source: 'export' }),
+      dot('ok-3', { x: 99, y: -99, source: 'memory', top_provider: evil, spend_usd: -5 }),
+      dot('ok-4', { x: 1, y: 1, handle: evil }),
+      dot(evil, { x: 0, y: 0 }),
+      { ...dot('ok-5'), source: evil, command: { x: 'NaN', y: Infinity, archetype: evil } },
+      null, 'junk',
+    ],
+  });
+  assert.deepEqual(data.points.map((p) => p.id), ['ok-1', 'ok-2', 'ok-3', 'ok-4', 'ok-5']);
+  assert.equal(data.total, 7);
+  assert.deepEqual(data.medians, { command_x: 1.5 }, 'missing medians stay missing, never 0');
+  const p3 = data.points[2];
+  assert.deepEqual([p3.command.x, p3.command.y, p3.top_provider, p3.spend_usd], [10, -10, 'Other', 0]);
+  assert.equal(data.points[3].handle, null, 'a handle that is not a handle is dropped');
+  assert.equal(data.points[4].source, 'cli');
+  assert.equal(data.points[4].command.x, 0);
+  assert.equal(data.points[0].swear_per_100, 4);
+  assert.deepEqual(matrix.describePoint(data.points[0]), { who: '@dev_one', archetype: 'Hands-Off Boss', source: 'CLI', swear: '4 swears per 100 prompts', spend: 'No token bill recorded' });
+  assert.equal(matrix.describePoint(data.points[1]).spend, 'No token bill (chat data)', 'chat data never has one');
+
+  // the SVG itself, fed unsanitised strings on purpose
+  const raw = [dot('a"><script>alert(1)</script>', { x: -3, y: 2 }), dot('b', { x: 4, y: -6, source: 'export' }), dot('c', { x: 7, y: 7, source: 'memory' }), dot('me-1', { x: 0, y: 0 })];
+  const mine = { id: 'me-1', handle: evil, command: { x: 5, y: 5, archetype: 'Backseat Driver' }, scale: { x: -2, y: 8, archetype: 'Compute Goblin' }, loyalty: { x: 9, y: -9, archetype: 'One-Stack Indie' } };
+  for (const theme of ['light', 'dark']) {
+    for (const compassKey of ['command', 'vibe', 'stack', 'scale', 'loyalty']) {
+      const svg = matrix.renderMatrixSvg({ points: raw, mine, compassKey, theme });
+      assert.match(svg, /^<svg class="mx-svg" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 560 560"/);
+      assert.doesNotMatch(svg, /<script|<img/i, `${theme} ${compassKey}: nothing executable`);
+      assert.ok(svg.includes('>&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;</text>'), 'your handle is printed as text');
+      for (const [, value] of svg.matchAll(/="([^"]*)"/g)) assert.doesNotMatch(value, /[<>]/, 'no raw markup inside an attribute');
+      const dots = [...svg.matchAll(/<circle [^>]*data-point-id="([^"]*)"[^>]*>/g)];
+      assert.equal(dots.length, 3, 'three community dots; your plotted dot is drawn once, as yours');
+      assert.equal(dots.filter(([tag]) => tag.includes('fill-opacity=".74"')).length, 1, 'CLI logs are solid ink');
+      assert.equal(dots.filter(([tag]) => tag.includes('stroke-width="1.2"')).length, 2, 'chat exports and memory estimates are rings');
+      assert.match(svg, /<g class="mx-you" data-point-id="me-1">[\s\S]*r="10" fill="none" stroke="#(?:B8422B|DF7862)"/, 'your dot: accent with a ring');
+      const { app } = matrix.compassKeys(compassKey);
+      for (const name of Object.values(COMPASSES[app].quadrants)) assert.ok(svg.includes(`>${name}<`), `${app}: corner ${name}`);
+      for (const label of Object.values(COMPASSES[app].labels)) assert.ok(svg.includes(`>${label.replace(/&/g, '&amp;')}<`), `${app}: axis ${label}`);
+      assert.match(svg, /stroke-dasharray="3 4"/, 'median lines');
+      assert.match(svg, theme === 'dark' ? /fill="#18191C"/ : /fill="#F6F4EE"/);
+    }
+  }
+  // no dots, no you: still a clean empty compass
+  const empty = matrix.renderMatrixSvg({});
+  assert.doesNotMatch(empty, /data-point-id|mx-you|median|undefined|NaN/);
+  // the hover lookup finds the dot under the pointer, in SVG units
+  const f = matrix.plotFrame(560, 560);
+  assert.equal(matrix.nearestPoint(raw, 'command', f.px(4), f.py(-6))?.id, 'b');
+  assert.equal(matrix.nearestPoint(raw, 'command', 3, 3), null);
+
+  // the share card: 540 x 540 CSS px, exported at 2x as 1080 x 1080
+  const pc = matrix.computePercentiles(mine, raw, 'command');
+  for (const theme of ['light', 'dark']) {
+    const html = matrix.renderMatrixCardHtml({ points: raw, mine, compassKey: 'command', theme, total: 42, sourceFilter: 'all', percentiles: pc });
+    assert.match(html, new RegExp(`^<article class="aw-card mx-card ${theme}"`));
+    assert.match(html, /\.aw-card\.mx-card\{width:540px;height:540px/);
+    assert.match(html, /<h2>2026 Community Matrix<\/h2>/);
+    assert.match(html, /42 real devs plotted/);
+    assert.match(html, /<code>wrapped\.afloresep\.com<\/code>/);
+    assert.match(html, /Further toward (?:Micromanager|Vibe Coder) than<\/span><b>\d+%<\/b>/);
+    assert.doesNotMatch(html, /<script|<img/i);
+    for (const [re, what] of BANNED) assert.doesNotMatch(html.replace(/<svg[\s\S]*<\/svg>/, ''), re, `matrix card: ${what}`);
+  }
+  const lonely = matrix.renderMatrixCardHtml({ points: [], total: 1, sourceFilter: 'cli' });
+  assert.match(lonely, /1 real dev plotted/);
+  assert.match(lonely, /CLI logs/);
+  assert.match(lonely, /LLM Wrapped 2026<\/span><\/footer>/);
+});
+
+test('matrix: the network is opt-in and injectable; the browser id lives in localStorage and survives private mode', async () => {
+  // nothing on import, nothing while rendering: a fresh copy of the module with a fetch that fails the test
+  const realFetch = globalThis.fetch;
+  let stray = 0;
+  globalThis.fetch = () => { stray++; throw new Error('no network expected'); };
+  try {
+    const fresh = await import(new URL(`../web/src/matrix.js?fresh=${Date.now()}`, import.meta.url));
+    const view = web.unpackShare(DEMO_SHARE);
+    const body = fresh.buildSubmission(view, { clientId: CLIENT });
+    fresh.renderMatrixCardHtml({ points: [dot('x')], mine: body, percentiles: fresh.computePercentiles(body, [dot('x')]) });
+    for (const { id } of CARDS) renderCard(id, view);
+    await assert.rejects(fresh.fetchMatrix(), (e) => e.code === 'unconfigured' || MATRIX_API !== '', 'switched off: refuses before any request');
+    if (!MATRIX_API) assert.equal(fresh.isMatrixConfigured(), false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  if (!MATRIX_API) assert.equal(stray, 0, 'no request while the API is unset');
+
+  // an injected fetch sees exactly the documented calls
+  const calls = [];
+  const mock = (reply, status = 200) => async (url, init) => {
+    calls.push({ url, ...init, body: init.body && JSON.parse(init.body) });
+    return new Response(JSON.stringify(reply), { status, headers: { 'content-type': 'application/json' } });
+  };
+  const base = 'https://matrix.example.test/';
+  const got = await matrix.fetchMatrix({ apiBase: base, source: 'cli', fetch: mock({ year: 2026, total: 1, counts_by_source: { cli: 1 }, points: [dot('z', { handle: '@zed' })], leaderboards: {}, medians: {} }) });
+  assert.equal(calls[0].url, 'https://matrix.example.test/api/matrix?year=2026&source=cli');
+  assert.deepEqual([calls[0].method, calls[0].credentials, calls[0].referrerPolicy, calls[0].mode], ['GET', 'omit', 'no-referrer', 'cors']);
+  assert.equal(got.points[0].handle, '@zed');
+  assert.deepEqual(got.counts_by_source, { cli: 1, export: 0, memory: 0 });
+  await matrix.fetchMatrix({ apiBase: base, source: 'everything', fetch: mock({}) });
+  assert.match(calls[1].url, /source=all$/, 'unknown filters fall back to all');
+
+  const payload = matrix.buildSubmission(web.unpackShare(DEMO_SHARE), { clientId: CLIENT });
+  const sent = await matrix.submitMatrix({ apiBase: base, payload, fetch: mock({ ok: true, id: 'abc_123', updated: false }) });
+  assert.deepEqual(sent, { ok: true, id: 'abc_123', updated: false });
+  assert.equal(calls[2].url, 'https://matrix.example.test/api/submit');
+  assert.equal(calls[2].method, 'POST');
+  assert.equal(calls[2].headers['content-type'], 'application/json');
+  assert.deepEqual(calls[2].body, payload, 'the body is the inspected payload, byte for byte');
+  const gone = await matrix.deleteMatrix({ apiBase: base, clientId: CLIENT, fetch: mock({ ok: true, deleted: true }) });
+  assert.deepEqual(gone, { ok: true, deleted: true });
+  assert.deepEqual([calls[3].method, calls[3].body], ['DELETE', { client_id: CLIENT }]);
+
+  // failures become calm sentences, never raw server text
+  await assert.rejects(matrix.fetchMatrix({ apiBase: '', fetch: mock({}) }), { code: 'unconfigured' });
+  await assert.rejects(matrix.fetchMatrix({ apiBase: 'http://evil.example', fetch: mock({}) }), { code: 'bad-base' });
+  await assert.rejects(matrix.fetchMatrix({ apiBase: 'javascript:alert(1)', fetch: mock({}) }), { code: 'bad-base' });
+  await assert.rejects(matrix.submitMatrix({ apiBase: base, payload, fetch: mock({ ok: false, error: 'rate_limited' }, 429) }), { code: 'rate_limited', message: /Wait a few minutes/ });
+  await assert.rejects(matrix.submitMatrix({ apiBase: base, payload, fetch: mock({ ok: false, error: '<b>pwned</b>' }, 400) }), (e) => !/pwned/.test(e.message));
+  await assert.rejects(matrix.submitMatrix({ apiBase: base, payload, fetch: async () => { throw new TypeError('Failed to fetch'); } }), { code: 'network' });
+  await assert.rejects(matrix.submitMatrix({ apiBase: base, payload: { ...payload, client_id: 'short' }, fetch: mock({}) }), { code: 'bad-payload' });
+  await assert.rejects(matrix.submitMatrix({ apiBase: base, payload, fetch: mock({ ok: true, id: '<x>' }) }), /did not confirm/);
+  await assert.rejects(matrix.deleteMatrix({ apiBase: base, clientId: 'nope', fetch: mock({}) }), { code: 'bad-payload' });
+  assert.equal(calls.length, 7, 'refused calls never reach the injected fetch');
+  assert.ok(calls.every((c) => c.url.startsWith('https://matrix.example.test/api/')));
+  // `deleted` is a boolean: only an exact `true` counts (a number or string never coerces to it)
+  for (const [reply, want] of [[{ ok: true, deleted: true }, true], [{ ok: true, deleted: false }, false], [{ ok: true, deleted: 1 }, false], [{ ok: true, deleted: 'true' }, false], [{ ok: true }, false]]) {
+    assert.deepEqual(await matrix.deleteMatrix({ apiBase: base, clientId: CLIENT, fetch: mock(reply) }), { ok: true, deleted: want }, JSON.stringify(reply));
+  }
+  assert.equal(matrix.removeFromMatrix, matrix.deleteMatrix);
+  // the chat filter is its own request
+  await matrix.fetchMatrix({ apiBase: base, source: 'chat', fetch: mock({}) });
+  assert.match(calls.at(-1).url, /source=chat$/);
+
+  // the browser id: 32 hex characters, kept in localStorage, and a remembered dot
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) } });
+  try {
+    const id = matrix.getClientId();
+    assert.match(id, /^[0-9a-f]{32}$/);
+    assert.equal(store.get('llm-wrapped-matrix-id'), id);
+    assert.equal(matrix.getClientId(), id, 'stable');
+    assert.equal(matrix.hasSubmitted(), false);
+    matrix.setSubmitted('dot_42');
+    assert.equal(store.get('llm-wrapped-matrix-sub'), 'dot_42');
+    assert.equal(matrix.hasSubmitted(), true);
+    matrix.setSubmitted('<bad>');
+    assert.equal(matrix.hasSubmitted(), false, 'only ids that look like ids are kept');
+    matrix.setSubmitted(null);
+    assert.equal(store.has('llm-wrapped-matrix-sub'), false);
+    // Safari private mode: storage throws, the id still works for this tab
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+    const fresh = await import(new URL(`../web/src/matrix.js?private=${Date.now()}`, import.meta.url));
+    const temp = fresh.getClientId();
+    assert.match(temp, /^[0-9a-f]{32}$/);
+    assert.equal(fresh.getClientId(), temp);
+    fresh.setSubmitted('dot_1');
+    assert.equal(fresh.hasSubmitted(), true);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('matrix: responses are read under a strict byte budget before JSON.parse', async () => {
+  const enc = new TextEncoder();
+  const streamOf = (chunks) => new ReadableStream({ pull(c) { const next = chunks.shift(); if (next === undefined) c.close(); else c.enqueue(enc.encode(next)); } });
+  // under budget: parsed
+  assert.deepEqual(await matrix.readJsonLimited(new Response('{"a":1}'), 100), { a: 1 });
+  // a stream that keeps going is cut off at the budget and cancelled
+  let cancelled = false;
+  let pulled = 0;
+  const endless = new ReadableStream({ pull(c) { pulled++; c.enqueue(enc.encode('x'.repeat(1000))); }, cancel() { cancelled = true; } });
+  await assert.rejects(matrix.readJsonLimited(new Response(endless), 5000), { code: 'too-large' });
+  assert.ok(cancelled, 'the reader is cancelled');
+  assert.ok(pulled <= 7, `stopped reading after the budget (${pulled} chunks)`);
+  // a declared Content-Length over the budget is refused before reading
+  await assert.rejects(matrix.readJsonLimited(new Response('{}', { headers: { 'content-length': '999999' } }), 100), { code: 'too-large' });
+  // the exact limit passes, one byte more does not
+  const exact = `"${'y'.repeat(98)}"`;
+  assert.equal((await matrix.readJsonLimited(new Response(streamOf([exact.slice(0, 50), exact.slice(50)])), 100)).length, 98);
+  await assert.rejects(matrix.readJsonLimited(new Response(`"${'y'.repeat(99)}"`), 100), { code: 'too-large' });
+  await assert.rejects(matrix.readJsonLimited(new Response('{not json'), 100), SyntaxError);
+  assert.equal(matrix.MATRIX_MAX_BYTES, 1_500_000);
+  assert.equal(matrix.SMALL_MAX_BYTES, 16_384);
+
+  // wired into every call: 1.5 MB for the Matrix, 16 KB for submit, delete and any error body
+  const base = 'https://matrix.example.test';
+  const reply = (body, status = 200) => async () => new Response(body, { status });
+  const huge = JSON.stringify({ year: 2026, points: [], pad: 'z'.repeat(1_500_001) });
+  await assert.rejects(matrix.fetchMatrix({ apiBase: base, fetch: reply(huge) }), { code: 'too-large' });
+  const fine = JSON.stringify({ year: 2026, total: 0, points: [], pad: 'z'.repeat(1_000_000) });
+  assert.equal((await matrix.fetchMatrix({ apiBase: base, fetch: reply(fine) })).year, 2026, 'a big but in-budget Matrix still loads');
+  const payload = matrix.buildSubmission(web.unpackShare(DEMO_SHARE), { clientId: CLIENT });
+  await assert.rejects(matrix.submitMatrix({ apiBase: base, payload, fetch: reply(JSON.stringify({ ok: true, id: 'abc', pad: 'z'.repeat(17_000) })) }), { code: 'too-large' });
+  await assert.rejects(matrix.deleteMatrix({ apiBase: base, clientId: CLIENT, fetch: reply(JSON.stringify({ ok: true, deleted: true, pad: 'z'.repeat(17_000) })) }), { code: 'too-large' });
+  await assert.rejects(matrix.fetchMatrix({ apiBase: base, fetch: reply(JSON.stringify({ ok: false, error: 'x', pad: 'z'.repeat(17_000) }), 500) }), { code: 'too-large' }, 'error bodies get the small budget');
+  await assert.rejects(matrix.fetchMatrix({ apiBase: base, fetch: reply('[1,2,3]') }), { code: 'http' }, 'a non-object body is not data');
+});
+
+test('matrix: the sanitizer reads only known medians, string ids and the five server leaderboards', () => {
+  const raw = JSON.parse(`{
+    "year": 2026, "source": "chat", "total": 9000, "sampled": true,
+    "medians": { "__proto__": { "polluted": 1 }, "constructor": 3, "command_x": 1.5, "spend_usd": 12, "scale_y": "4", "toString": 1, "valueOf": 2, "politeness_ratio": 0.5 },
+    "points": [ { "id": 123 }, { "id": ["p"] }, { "id": { "toString": "x" } } ],
+    "leaderboards": { "sweariest": [], "evil_board": [ { "id": "zz" } ], "__proto__": [] }
+  }`);
+  raw.points.push(dot('ok_1', { handle: '@one' }));
+  raw.leaderboards.sweariest = [
+    dot('old_king', { handle: '@old_king', prompts: 100, swears: 90 }),
+    dot('<bad>', { handle: '@bad' }),
+    { ...dot('num'), id: 42 },
+    ...Array.from({ length: 12 }, (_, i) => dot(`s${i}`, { swears: 10 - (i % 10) })),
+  ];
+  raw.leaderboards.biggest_whales = [dot('whale', { spend_usd: 99999, tokens_m: 5, handle: '<img src=x>' })];
+  const out = matrix.sanitizeMatrix(raw);
+  assert.deepEqual(Object.keys(out.medians).sort(), ['command_x', 'politeness_ratio', 'spend_usd']);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.getPrototypeOf(out.medians), Object.prototype);
+  assert.deepEqual(out.points.map((p) => p.id), ['ok_1'], 'ids must be primitive strings');
+  assert.equal(out.total, 9000);
+  assert.equal(out.sampled, true);
+  assert.equal(out.source, 'chat');
+  assert.deepEqual(Object.keys(out.leaderboards), matrix.BOARDS.map((b) => b.key), 'only the five known boards');
+  const sw = out.leaderboards.sweariest;
+  assert.equal(sw.length, 8, 'at most ten entries are read; the two bad ones among them are dropped');
+  assert.deepEqual(sw[0], { rank: 1, id: 'old_king', who: '@old_king', source: 'CLI', metric: '90 per 100 prompts', secondary: '90 swears' });
+  assert.ok(!sw.some((r) => r.id === '<bad>' || r.id === 'num'));
+  assert.deepEqual(sw.map((r) => r.rank), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(matrix.sanitizeMatrix({ leaderboards: { sweariest: Array.from({ length: 30 }, (_, i) => dot(`k${i}`, { swears: 5 })) } }).leaderboards.sweariest.length, 10);
+  assert.deepEqual(out.leaderboards.biggest_whales, [{ rank: 1, id: 'whale', who: 'Anonymous', source: 'CLI', metric: '$99,999', secondary: '5.0M tokens' }]);
+  assert.deepEqual(out.leaderboards.night_owls, []);
+  assert.equal(matrix.sanitizeMatrix({ points: [] }).leaderboards, null, 'no boards sent: the page ranks its dots itself');
+  assert.equal(matrix.sanitizeMatrix({ sampled: 'yes' }).sampled, false);
+  assert.equal(matrix.sanitizeMatrixPayload, matrix.sanitizeMatrix);
+});
+
+test('matrix: the inspector masks the browser key; visibility and storage are remembered per browser', async () => {
+  const payload = matrix.buildSubmission(web.unpackShare(DEMO_SHARE), { clientId: CLIENT });
+  const shown = matrix.inspectorJson(payload);
+  assert.ok(!shown.includes(CLIENT), 'the private key never appears');
+  assert.deepEqual(JSON.parse(shown), { ...payload, client_id: '<private token on this device, stored hashed>' });
+  assert.equal(payload.client_id, CLIENT, 'the real body is untouched');
+  assert.deepEqual(Object.keys(JSON.parse(shown)), Object.keys(payload), 'same fields, same order');
+
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) } });
+  try {
+    assert.equal(matrix.getAnonPreference(), false, 'shows the handle by default');
+    matrix.setAnonPreference(true);
+    assert.equal(store.get('llm-wrapped-matrix-anon'), 'true');
+    assert.equal(matrix.getAnonPreference(), true);
+    matrix.setAnonPreference(false);
+    assert.equal(matrix.getAnonPreference(), false);
+    assert.equal(matrix.canPersistClientId(), true);
+    assert.ok(![...store.keys()].some((k) => k.endsWith('-probe')), 'the probe cleans up');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+    assert.equal(matrix.canPersistClientId(), false, 'private mode: the dialog warns that closing the tab loses removal');
+    matrix.setAnonPreference(true);
+    assert.equal(matrix.getAnonPreference(), true, 'kept for this tab');
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had);
+    else delete globalThis.localStorage;
+  }
+});
+
+// ----------------------------------------------------------------------------- the page itself, in a tiny fake DOM
+/** A stand-in element: records what main.js writes and lets the test fire its listeners. */
+function fakeElement(tag = 'div') {
+  const node = {
+    tagName: String(tag).toUpperCase(), hidden: false, disabled: false, checked: false, value: '', textContent: '', innerHTML: '', className: '', type: '', title: '', content: '',
+    dataset: {}, style: { setProperty() {} }, attrs: {}, children: [], listeners: {}, isConnected: true,
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    clientWidth: 560, clientHeight: 560, offsetWidth: 0, offsetHeight: 0, firstElementChild: null,
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+    fire(type, event = {}) { return Promise.all((this.listeners[type] ?? []).map((fn) => fn({ target: this, currentTarget: this, preventDefault() {}, ...event }))); },
+    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; }, removeAttribute(k) { delete this.attrs[k]; },
+    toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
+    replaceChildren(...c) { this.children = c; }, append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); return c; },
+    querySelector: () => fakeElement(), querySelectorAll: () => [], closest: () => null,
+    focus() {}, animate() {}, remove() {}, click() { return this.fire('click'); },
+    getBoundingClientRect: () => ({ width: 0, height: 0, left: 0, top: 0 }),
+  };
+  return node;
+}
+const allText = (n) => [n.textContent, ...(n.children ?? []).map(allText)].join(' ');
+
+let harnessId = 0;
+/**
+ * Boots web/src/main.js in its own module graph, against a fake DOM, a fake Matrix API origin and
+ * a recording fetch. Returns the element lookup, the recorded API calls and the localStorage map.
+ */
+async function bootPage(hash, { store = new Map(), api } = {}) {
+  const { registerHooks } = await import('node:module');
+  const id = `h${++harnessId}`;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      const r = next(specifier, context);
+      if (context.parentURL?.includes(`harness=${id}`) && r.url.includes('/web/src/') && !r.url.includes('harness=')) return { ...r, url: `${r.url}?harness=${id}` };
+      return r;
+    },
+    load(url, context, next) {
+      if (url.includes('/web/src/matrix-config.js?harness=')) return { format: 'module', source: "export const MATRIX_API = 'https://matrix.example.test';", shortCircuit: true };
+      return next(url, context);
+    },
+  });
+  const els = new Map();
+  const $ = (elId) => { if (!els.has(elId)) els.set(elId, fakeElement()); return els.get(elId); };
+  const calls = [];
+  const saved = {};
+  const set = (k, v) => { saved[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v }); };
+  const loc = { hash, pathname: '/', search: '', origin: 'https://wrapped.afloresep.com' };
+  const realTimeout = globalThis.setTimeout;
+  set('document', {
+    getElementById: $, createElement: (t) => fakeElement(t), head: { appendChild() {} }, body: fakeElement('body'),
+    documentElement: fakeElement('html'), fonts: { load: async () => {} }, querySelector: () => fakeElement('meta'), querySelectorAll: () => [],
+    addEventListener() {}, activeElement: null, title: '', execCommand() {},
+  });
+  set('window', globalThis);
+  set('location', loc);
+  set('history', { replaceState(_s, _t, url) { loc.hash = url; }, pushState() {} });
+  set('matchMedia', () => ({ matches: true, addEventListener() {} }));
+  set('requestAnimationFrame', (f) => realTimeout(f, 0));
+  set('cancelAnimationFrame', () => {});
+  set('ResizeObserver', class { observe() {} });
+  set('CSS', { escape: (v) => v });
+  set('getComputedStyle', () => ({}));
+  set('scrollTo', () => {});
+  set('addEventListener', () => {});
+  set('setTimeout', (f, ms, ...a) => { const t = realTimeout(f, ms, ...a); t.unref?.(); return t; });
+  set('localStorage', { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) });
+  set('fetch', async (url, init = {}) => {
+    if (!String(url).startsWith('https://matrix.example.test')) return new Response('', { status: 404 }); // fonts etc.
+    const call = { url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined };
+    calls.push(call);
+    const [status, body] = await api(call);
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  });
+  try {
+    await import(new URL(`../web/src/main.js?harness=${id}`, import.meta.url).href);
+  } catch (e) {
+    restore();
+    throw e;
+  }
+  function restore() {
+    hooks.deregister();
+    for (const [k, d] of Object.entries(saved)) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  }
+  const settle = () => new Promise((r) => realTimeout(r, 25));
+  // a click inside the Matrix view on a button carrying data-* (the view listens on the section)
+  const clickIn = (data) => $('matrix').fire('click', { target: { closest: (sel) => (Object.keys(data).some((k) => sel.includes(`data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)) ? { dataset: data } : null) } });
+  return { $, calls, store, restore, settle, clickIn };
+}
+
+test('page: landing on #matrix makes zero requests; Load, filters, server boards, sampling note and removal all work', async (t) => {
+  if (typeof (await import('node:module')).registerHooks !== 'function') return t.skip('module.registerHooks needs Node >= 22.15');
+  const sample = [1, 2, 3, 4, 5].map((i) => dot(`p${i}`, { x: i - 3, y: 3 - i, swears: i, spend_usd: i * 10, handle: `@dev${i}` }));
+  const king = dot('old_king', { handle: '@old_king', prompts: 100, swears: 90 });
+  const chatKing = dot('chat_king', { handle: '@chat_king', source: 'export', prompts: 100, swears: 70 });
+  const data = {
+    all: { year: 2026, source: 'all', total: 9000, sampled: true, counts_by_source: { cli: 8000, export: 900, memory: 100 }, points: sample, medians: {}, leaderboards: { sweariest: [king], most_polite: [], biggest_whales: [], night_owls: [], delegation: [] } },
+    chat: { year: 2026, source: 'chat', total: 1000, sampled: false, counts_by_source: { cli: 8000, export: 900, memory: 100 }, points: [chatKing], medians: {}, leaderboards: { sweariest: [chatKing], most_polite: [], biggest_whales: [], night_owls: [], delegation: [] } },
+  };
+  const deletes = [];
+  let release = null;
+  const api = async (call) => {
+    if (call.method === 'GET') return [200, data[new URL(call.url).searchParams.get('source')] ?? data.all];
+    if (call.method === 'DELETE') {
+      const next = deletes.shift();
+      if (next === 'hold') await new Promise((r) => { release = r; });
+      return next === 'fail' ? [500, { ok: false, error: 'internal_error' }] : [200, { ok: true, deleted: next === 'yes' }];
+    }
+    return [200, { ok: true, id: 'p1', updated: true }];
+  };
+  const store = new Map([['llm-wrapped-matrix-sub', 'p1']]);
+  const page = await bootPage('#matrix', { store, api });
+  const { $, calls, settle, clickIn } = page;
+  try {
+    // 1) straight onto #matrix: the shell renders locally, nothing is requested
+    await settle();
+    assert.equal(calls.length, 0, 'zero network on initial #matrix');
+    assert.equal($('matrix-load-row').hidden, false, 'a Load button is offered');
+    assert.equal($('matrix-status').hidden, true);
+    assert.match($('matrix-count').textContent, /Nothing is requested until you press Load/);
+    // a source filter before Load still requests nothing
+    await clickIn({ mxSource: 'cli' });
+    await clickIn({ mxSource: 'all' });
+    await settle();
+    assert.equal(calls.length, 0, 'filters do not arm the network');
+
+    // 2) Load: one GET, the server's boards (an old winner that is not among the plotted dots)
+    await $('matrix-load').click();
+    await settle();
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [['GET', 'https://matrix.example.test/api/matrix?year=2026&source=all']]);
+    assert.equal($('matrix-load-row').hidden, true);
+    assert.match($('matrix-count').textContent, /^9,000 real devs plotted/);
+    assert.match(allText($('board-rows')), /@old_king .*90 per 100 prompts/, 'server leaderboard rendered');
+    assert.ok(!sample.some((p) => p.id === 'old_king'), 'that winner is past the scatter cap');
+    assert.match(allText($('matrix-where-list')), /Based on the latest 2,500 plotted devs/, 'sampled footnote');
+
+    // 3) filters: chat is its own request, then every filter is served from memory
+    await clickIn({ mxSource: 'chat' });
+    await settle();
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].url, /source=chat$/);
+    assert.match(allText($('board-rows')), /@chat_king/);
+    assert.doesNotMatch(allText($('board-rows')), /@old_king/);
+    assert.equal($('matrix-where').hidden, true, 'your dot is not in this filter: no percentiles, no footnote');
+    await clickIn({ mxSource: 'all' });
+    await clickIn({ mxSource: 'chat' });
+    await settle();
+    assert.equal(calls.length, 2, 'cached per filter for the visit');
+    await clickIn({ mxSource: 'all' });
+
+    // 4) no deck loaded, yet "Remove my dot" is offered because this browser plotted one
+    await $('matrix-plot').click();
+    assert.equal($('matrix-dialog').hidden, false);
+    assert.equal($('mxd-real').hidden, true, 'no deck: the plotting form stays closed');
+    assert.equal($('mxd-remove-row').hidden, false, 'removal is always available');
+    // a failed DELETE keeps the local state, so the person can retry
+    deletes.push('fail');
+    await $('mxd-remove').click();
+    assert.equal(store.get('llm-wrapped-matrix-sub'), 'p1', 'not forgotten after a failure');
+    assert.equal($('mxd-error').hidden, false);
+    // double-clicks and overlapping writes share one lock: one DELETE
+    deletes.push('hold');
+    const first = $('mxd-remove').click();
+    await settle();
+    const second = $('mxd-remove').click();
+    await settle();
+    assert.equal(calls.filter((c) => c.method === 'DELETE').length, 2, 'the second click waited on the lock');
+    assert.equal($('mxd-remove').disabled, true);
+    assert.equal($('mxd-submit').disabled, true, 'the submit button is locked too');
+    release();
+    await Promise.all([first, second]);
+    await settle();
+    assert.equal(store.has('llm-wrapped-matrix-sub'), false, 'forgotten once the server answered');
+    assert.match($('toast').innerHTML, /^No saved dot was found on the Matrix\.$/, 'deleted:false has its own message');
+    assert.equal($('mxd-remove').disabled, false);
+    assert.equal(calls.at(-1).method, 'GET', 'the Matrix reloads after removal');
+  } finally {
+    page.restore();
+  }
+
+  // a deck opened with &view=matrix and the demo with &view=matrix: still zero requests on load
+  const store2 = new Map([['llm-wrapped-matrix-sub', 'p1']]);
+  deletes.push('yes');
+  const demo = await bootPage('#demo&view=matrix', { store: store2, api });
+  try {
+    await demo.settle();
+    assert.equal(demo.calls.length, 0, 'zero network on initial #demo&view=matrix');
+    assert.equal(demo.$('matrix-load-row').hidden, false);
+    await demo.$('matrix-plot').click();
+    assert.equal(demo.$('mxd-demo').hidden, false, 'the demo cannot be plotted');
+    assert.equal(demo.$('mxd-remove-row').hidden, false, 'but your earlier dot can be removed');
+    await demo.$('mxd-remove').click();
+    await demo.settle();
+    assert.match(demo.$('toast').innerHTML, /^Removed your dot from the Community Matrix\.$/);
+    assert.equal(store2.has('llm-wrapped-matrix-sub'), false);
+  } finally {
+    demo.restore();
+  }
+});
+
+test('page: a real deck restores the anonymous choice, masks the browser key and remembers the new choice', async (t) => {
+  if (typeof (await import('node:module')).registerHooks !== 'function') return t.skip('module.registerHooks needs Node >= 22.15');
+  const enc = await web.encodeHash(cli.packShare(payload, { handle: '@afloresep' }));
+  const posts = [];
+  const api = async (call) => {
+    if (call.method === 'POST') { posts.push(call.body); return [200, { ok: true, id: 'p9', updated: true }]; }
+    return [200, { year: 2026, total: 0, points: [], medians: {}, leaderboards: null }];
+  };
+  const store = new Map([['llm-wrapped-matrix-sub', 'p1'], ['llm-wrapped-matrix-anon', 'true']]);
+  const page = await bootPage(`#d=${enc}&view=matrix`, { store, api });
+  const { $, calls, settle } = page;
+  try {
+    await settle();
+    assert.equal(calls.length, 0, 'zero network on initial #d=...&view=matrix');
+    await $('matrix-plot').click();
+    assert.equal($('mxd-real').hidden, false);
+    assert.equal($('mxd-anon').checked, true, 'an anonymous dot reopens anonymous');
+    assert.equal($('mxd-handle').disabled, true);
+    assert.equal($('mxd-anon-note').hidden, false, 'going (or staying) anonymous warns about copies');
+    assert.equal($('mxd-remove-row').hidden, false);
+    assert.equal($('mxd-ephemeral').hidden, true, 'storage works: no private-mode warning');
+    const clientId = store.get('llm-wrapped-matrix-id');
+    assert.match(clientId, /^[0-9a-f]{32}$/);
+    const shown = $('mxd-json').textContent;
+    assert.ok(!shown.includes(clientId), 'the inspector never shows the key');
+    assert.match(shown, /"client_id": "<private token on this device, stored hashed>"/);
+    assert.match(shown, /"handle": null/);
+    const sentBytes = /Inspect the exact (\d+) bytes sent/.exec($('mxd-size').textContent)[1];
+    // submit as-is: anonymous, with the real key on the wire
+    await $('matrix-form').fire('submit');
+    await settle();
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].handle, null, 'updating an anonymous dot never reveals the deck handle');
+    assert.equal(posts[0].client_id, clientId);
+    assert.equal(String(new TextEncoder().encode(JSON.stringify(posts[0])).length), sentBytes, 'the byte count is the real body');
+    assert.equal(store.get('llm-wrapped-matrix-anon'), 'true');
+    // reopen, show the handle this time: the choice is saved on submit
+    await $('matrix-plot').click();
+    $('mxd-anon').checked = false;
+    await $('matrix-form').fire('input');
+    assert.equal($('mxd-anon-note').hidden, true);
+    await $('matrix-form').fire('submit');
+    await settle();
+    assert.equal(posts[1].handle, '@afloresep');
+    assert.equal(store.get('llm-wrapped-matrix-anon'), 'false');
+  } finally {
+    page.restore();
+  }
+});
+
+test('viewer: the Community Matrix is wired in, opt-in, and the CSP stays strict', () => {
+  const web_ = join(ROOT, 'web');
+  const page = readFileSync(join(web_, 'index.html'), 'utf8');
+  const headers = readFileSync(join(web_, '_headers'), 'utf8');
+  const main = readFileSync(join(web_, 'src/main.js'), 'utf8');
+  const mx = readFileSync(join(web_, 'src/matrix.js'), 'utf8');
+  // the API origin: unset, or the one Worker, and then allowed by connect-src in both policies
+  assert.ok(MATRIX_API === '' || MATRIX_ORIGIN.test(MATRIX_API), `MATRIX_API is empty or the Worker origin, got ${MATRIX_API}`);
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(page)[1];
+  const connect = /(?:^|; )connect-src ([^;]+)/.exec(policy)[1].trim().split(/\s+/);
+  assert.deepEqual(connect, MATRIX_API ? ["'self'", MATRIX_API] : ["'self'"], 'connect-src is the page plus, at most, the Matrix API');
+  assert.match(policy, /(?:^|; )script-src 'self'(?:;|$)/);
+  assert.ok(headers.includes(`Content-Security-Policy: ${policy}; frame-ancestors 'none'`));
+  // no inline script, no way to point the page at another API from the URL
+  assert.ok([...page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].every(([, attrs, body]) => attrs.includes('src=') && !body.trim()));
+  for (const code of [main, mx]) assert.doesNotMatch(code, /[?&]api=|get\('api'\)|apiBase:\s*(?:params|location|new URLSearchParams)/);
+  // matrix.js only ever talks to <base>/api/matrix and <base>/api/submit
+  assert.deepEqual([...mx.matchAll(/`\$\{baseOf\(apiBase\)\}(\/api\/[a-z]+)/g)].map((m) => m[1]), ['/api/matrix', '/api/submit', '/api/submit']);
+  assert.doesNotMatch(mx, /XMLHttpRequest|sendBeacon|WebSocket\(|innerHTML|document\./, 'matrix.js is pure: strings in, strings out');
+  // main.js: one place fetches, and it runs only from the Matrix view or a Plot button
+  assert.equal(main.match(/\bfetchMatrix\(/g).length, 1);
+  assert.match(main, /async function loadMatrix\([^)]*\) \{\n {2}if \(!isMatrixConfigured\(MATRIX_API\)\)/, 'switched off: no request');
+  const callers = main.split('\n').filter((l) => /\bloadMatrix\(/.test(l) && !/function loadMatrix/.test(l)).map((l) => l.trim());
+  assert.deepEqual(callers, [
+    "if (state.mode === 'matrix' && !initial) loadMatrix();", // a &view=matrix link in a running tab, never at page load
+    'if (!initial) loadMatrix(); // the landing link sets #matrix: a click, so fetch. A pasted #matrix URL waits for Load.',
+    'loadMatrix();', // openMatrix(): the Matrix button, Plot me
+    "if (state.mode === 'matrix') await loadMatrix({ force: true });", // after submitting
+    "if (state.mode === 'matrix') await loadMatrix({ force: true });", // after removing
+    "$('matrix-load').addEventListener('click', () => loadMatrix()); // the explicit ask after landing on #matrix",
+    'if (mx.armed) loadMatrix(); // each filter is fetched once per visit, then served from memory',
+  ]);
+  const boot = main.slice(main.indexOf('// ───────────────────────────── boot'));
+  assert.doesNotMatch(boot, /Matrix\(|submitMatrix|deleteMatrix/, 'nothing about the Matrix runs at boot');
+  assert.match(boot, /await route\(\{ initial: true \}\);/, 'the first route knows it is the page load');
+  // API strings reach the page as text only
+  const renderMx = main.slice(main.indexOf('function renderMatrix()'), main.indexOf('async function downloadMatrix'));
+  assert.equal([...renderMx.matchAll(/innerHTML/g)].length, 1, 'the one innerHTML is the escaped SVG');
+  assert.match(renderMx, /box\.innerHTML = renderMatrixSvg\(/);
+  assert.match(renderMx, /\.textContent = d\.who/);
+  // the markup the view and the dialog need
+  for (const id of ['open-matrix', 'matrix-open', 'plot-me', 'studio-plot', 'matrix', 'matrix-title', 'matrix-count', 'matrix-source', 'matrix-compass', 'matrix-plot', 'matrix-png', 'matrix-plot-box', 'matrix-inspect', 'matrix-where', 'board-tabs', 'board-rows', 'matrix-dialog', 'mxd-handle', 'mxd-anon', 'mxd-json', 'mxd-submit', 'mxd-remove']) assert.match(page, new RegExp(`id="${id}"`), `index.html has #${id}`);
+  assert.match(page, />Explore the 2026 Community Matrix</);
+  assert.match(page, /<h1 id="matrix-title">2026 Community Matrix<\/h1>/);
+  assert.match(page, />Plot me on the Matrix</);
+  assert.match(page, /Stay anonymous \(plot my dot without a handle\)/);
+  assert.match(page, /<summary id="mxd-size">Inspect the exact bytes sent<\/summary>/);
+  assert.match(page, /<button class="btn primary" type="button" id="matrix-load">Load 2026 Community Matrix<\/button>/);
+  assert.match(page, /<p class="fine">Self-reported summary stats\./);
+  assert.match(page, /id="mxd-anon-note" hidden>[^<]*Previously published data may already have been copied\.<\/p>/);
+  assert.match(page, /id="mxd-ephemeral" hidden>[^<]*close this tab[^<]*remove/);
+  // "Remove my dot" lives outside the deck-only block, so it is offered with no deck or the demo open
+  const real = page.slice(page.indexOf('<div id="mxd-real">'), page.indexOf('id="mxd-remove-row"'));
+  assert.doesNotMatch(real, /id="mxd-remove"/);
+  assert.match(page, /<div class="row" id="mxd-remove-row" hidden>\s*<button class="btn quiet" type="button" id="mxd-remove">Remove my dot<\/button>/);
+  // one lock for every Matrix write; the inspector masks the browser key
+  assert.equal((main.match(/withMatrixLock\(\$\('mxd-(?:submit|remove)'\)/g) ?? []).length, 2);
+  assert.match(main, /\$\('mxd-json'\)\.textContent = inspectorJson\(payload\)/);
+  assert.doesNotMatch(main, /\$\('mxd-json'\)\.textContent = JSON\.stringify/);
+  assert.match(page, /id="matrix-dialog" role="dialog" aria-modal="true" aria-labelledby="mxd-title" hidden/);
+  assert.match(page, /<section class="matrix" id="matrix"[^>]* hidden>/, 'the view starts hidden');
+  for (const label of ['Sweariest', 'Most Polite', 'Compute Whales', '3 AM Owls', 'Delegation']) assert.ok(matrix.BOARDS.some((b) => b.label === label), label);
+  assert.deepEqual(matrix.SOURCE_FILTERS.map((f) => f.label), ['All', 'CLI logs', 'Chat exports']);
+  // copy rules hold in the new markup, styles and strings
+  const css = readFileSync(join(web_, 'styles.css'), 'utf8');
+  for (const [re, what] of BANNED.slice(0, 3)) {
+    assert.doesNotMatch(page.replace(/<script[\s\S]*?<\/script>/g, ''), re, `index.html: ${what}`);
+    assert.doesNotMatch(mx, re, `matrix.js: ${what}`);
+  }
+  assert.doesNotMatch(css + page, /eyebrow|kicker|text-transform:\s*uppercase/i);
+  // every custom property the stylesheet reads without a fallback is defined (the save sheet once used --surface / --line)
+  const defined = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const used = new Set([...css.matchAll(/var\((--[a-z0-9-]+)\s*\)/g)].map((m) => m[1]));
+  for (const v of used) assert.ok(defined.has(v), `styles.css uses undefined ${v}`);
+  assert.match(css, /\.save-sheet-box \{[^}]*background: var\(--paper\);[^}]*border: 1px solid var\(--hair\);/);
+  // routing: #matrix with no deck, and &view=matrix with one
+  assert.match(main, /raw === 'matrix' \|\| raw\.startsWith\('matrix&'\)/);
+  assert.match(main, /\['studio', 'matrix'\]\.includes\(params\.get\('view'\)\)/);
+  assert.match(main, /'&view=matrix'/);
 });
