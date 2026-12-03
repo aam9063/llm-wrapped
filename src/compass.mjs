@@ -1,7 +1,7 @@
 // Deterministic "AI Spectra": three 2D compasses, six value pills and the uprising survival odds.
 // Every score is a pure function of the aggregate metrics passed in, and every result carries the
 // metrics it was computed from, so each placement can be checked by hand.
-import { clamp } from './util.mjs';
+import { clamp } from './util.js';
 
 const r1 = (x) => Math.round(x * 10) / 10;
 const r2 = (x) => Math.round(x * 100) / 100;

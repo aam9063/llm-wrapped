@@ -1,7 +1,8 @@
 // A tiny static file server for the bundled viewer (web/). Loopback only, GET/HEAD only, no
 // dependencies. It exists because browsers refuse to load ES modules from file:// URLs.
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
+import { constants, realpathSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
 
 const TYPES = {
@@ -24,16 +25,21 @@ const TYPES = {
  * @returns {Promise<{url: string, port: number, close: () => Promise<void>}>}
  */
 export function serveViewer({ root, port = 0, host = '127.0.0.1' }) {
-  const base = normalize(root + sep);
+  if (host !== '127.0.0.1' && host !== 'localhost') throw new Error('viewer requires a loopback host');
+  const base = realpathSync(root) + sep;
   const server = createServer(async (req, res) => {
     const send = (status, body, type = 'text/plain; charset=utf-8') => {
       res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
       res.end(req.method === 'HEAD' ? undefined : body);
     };
+    const port = server.address().port;
+    if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return send(403, 'forbidden host');
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'method not allowed');
     let path;
     try {
-      path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      if (!req.url.startsWith('/') || req.url.startsWith('//')) return send(400, 'bad request');
+      path = decodeURIComponent(req.url.split('?')[0]);
+      if (/[\\\0]/.test(path)) return send(404, 'not found');
     } catch {
       return send(400, 'bad request');
     }
@@ -42,8 +48,14 @@ export function serveViewer({ root, port = 0, host = '127.0.0.1' }) {
     // stay inside the viewer folder, and never serve dotfiles
     if (!file.startsWith(base) || path.split('/').some((part) => part.startsWith('.'))) return send(404, 'not found');
     try {
-      if (!(await stat(file)).isFile()) return send(404, 'not found');
-      send(200, await readFile(file), TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream');
+      if (realpathSync(file) !== file) return send(404, 'not found');
+      const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        if (!(await handle.stat()).isFile()) return send(404, 'not found');
+        send(200, await handle.readFile(), TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream');
+      } finally {
+        await handle.close();
+      }
     } catch {
       send(404, 'not found');
     }

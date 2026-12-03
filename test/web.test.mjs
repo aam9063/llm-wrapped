@@ -3,7 +3,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { deflateRawSync } from 'node:zlib';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +39,9 @@ after(() => rmSync(home, { recursive: true, force: true }));
 // ----------------------------------------------------------------------------- hash parity
 test('web hash: web/src/hash.js is the generated copy of src/hash.mjs and every core copy is fresh', () => {
   assert.deepEqual(staleCopies(), [], 'run: node scripts/sync-web.mjs');
-  for (const [, out] of WEB_MODULES) assert.ok(existsSync(join(ROOT, 'web/src', out)), out);
+  for (const [src, out] of WEB_MODULES) {
+    assert.deepEqual(readFileSync(join(ROOT, 'web/src', out)), readFileSync(join(ROOT, 'src', src)), out);
+  }
   assert.doesNotMatch(readFileSync(join(ROOT, 'web/src/hash.js'), 'utf8'), /from 'node:|\.mjs'/, 'the browser copy has no Node imports');
 });
 
@@ -223,7 +226,7 @@ function makeZip(files) {
   const parts = [];
   const central = [];
   let offset = 0;
-  for (const { name, data, stored } of files) {
+  for (const { name, data, stored, declaredSize } of files) {
     const nameBuf = Buffer.from(name);
     const raw = Buffer.from(data);
     const body = stored ? raw : deflateRawSync(raw);
@@ -240,7 +243,7 @@ function makeZip(files) {
     cd.writeUInt32LE(0x02014b50, 0);
     cd.writeUInt16LE(stored ? 0 : 8, 10);
     cd.writeUInt32LE(body.length, 20);
-    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt32LE(declaredSize ?? raw.length, 24);
     cd.writeUInt16LE(nameBuf.length, 28);
     cd.writeUInt32LE(offset, 42);
     central.push(cd, nameBuf);
@@ -1045,6 +1048,10 @@ test('viewer: static, self-contained, works offline (no external URLs, fonts sel
   }
   // Cloudflare Pages: headers ship with the folder
   const headers = readFileSync(join(web_, '_headers'), 'utf8');
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(page)[1];
+  assert.match(policy, /(?:^|; )script-src 'self'(?:;|$)/);
+  assert.ok(headers.includes(`Content-Security-Policy: ${policy}; frame-ancestors 'none'`));
+  assert.ok([...page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].every(([, attrs, body]) => attrs.includes('src=') && !body.trim()));
   assert.match(headers, /^\/\*\n {2}X-Content-Type-Options: nosniff\n {2}Referrer-Policy: no-referrer$/m);
   assert.match(headers, /^\/fonts\/\*\n {2}Cache-Control: public, max-age=31536000, immutable$/m);
   const main = readFileSync(join(web_, 'src/main.js'), 'utf8');
@@ -1142,4 +1149,104 @@ test('cli: --handle travels in the link; --serve serves the viewer and prints a 
     await gone;
   }
   assert.equal(child.exitCode, 0, 'Ctrl+C stops the server cleanly');
+});
+
+test('security: untrusted share fields stay text in every card, note and quiz', async () => {
+  const marker = '<img src=x onerror=alert(1)>';
+  const s = structuredClone(DEMO_SHARE);
+  s.y = marker;
+  const imported = async () => web.decodeHash('#d=' + await web.encodeHash(s));
+  const invalid = await imported();
+  assert.throws(() => web.unpackShare(invalid), /year/);
+  assert.throws(() => importJson(s), /year/);
+  s.y = '2026';
+  s.c[5] = s.c[6] = s.c[7] = s.ar = s.hd = marker;
+  s.o = [marker, marker];
+  s.xt[2] = s.xt[3] = s.t[2] = marker;
+  s.sw = [70, 70, 2, [marker, marker, 70], [[marker, 70, []]], null];
+  s.ag = [marker, [marker, '<script>']];
+  s.unknown = { private: 'excluded' };
+  s.e.private = 'excluded';
+  for (const wx of [null, [marker, 1, marker, 2, 0, 0, 1, [marker]]]) {
+    s.wx = wx;
+    const { share, view } = importJson(await imported());
+    assert.equal(view.year, 2026);
+    assert.equal(view.handle, null);
+    assert.equal(view.survival_odds.odds_pct, 0);
+    assert.equal(view.swear_jar.by_lang.length, 0);
+    assert.doesNotMatch(JSON.stringify(share), /excluded/);
+    assert.deepEqual(share, web.canonicalShare(share));
+    for (const { id } of CARDS) {
+      for (const compass of COMPASS_KEYS) {
+        const html = renderCard(id, view, { compass }) + commentary(id, view, { compass });
+        assert.doesNotMatch(html, /<img|onerror=|<script/i, id);
+      }
+      assert.doesNotMatch(JSON.stringify(quizFor(id, view)), /<img|onerror=|<script/i);
+      for (const guess of [5, 'even', 'top-left']) {
+        assert.doesNotMatch(JSON.stringify(judgeQuiz(id, view, guess)), /<img|onerror=|<script/i);
+      }
+    }
+    assert.match(renderCard('odds', view), /&lt;img/);
+  }
+});
+
+test('security: compact shares bound arrays, string lengths, and SVG indices', () => {
+  const s = structuredClone(DEMO_SHARE);
+  s.hm = ['4x'.repeat(800), -1, -1e12, 1e12, 1, 999];
+  s.k.h = Array(100).fill('Infinity');
+  s.t[3] = 'NaN';
+  s.m = s.p = s.val = Array(40).fill(['x'.repeat(1_000), 2, 3, 4, 'name']);
+  s.e.r = Array(100).fill([12, 4]);
+  s.e.n = Array(40).fill('series');
+  const { share, view } = importJson(s);
+  assert.equal(view.totals.models_used, 0);
+  assert.deepEqual(view.peak_chaos.hourly_prompts_local, Array(24).fill(0));
+  assert.deepEqual([view.models.length, view.providers.length, share.val.length, view.eras.series.length, view.eras.months.length], [8, 8, 20, 8, 12]);
+  assert.ok(view.providers[0].label.length < 1_000);
+  assert.match(share.hm[0], /^[0-4]{0,366}$/);
+  assert.deepEqual(share.hm.slice(1), [0, 0, 365, 1, 365]);
+  assert.ok(renderCard('peak', view).length < 100_000);
+});
+
+test('security: enforce import limits before allocating files and while inflating entries', async () => {
+  await assert.rejects(importFile({ size: 100 * 1024 * 1024 + 1 }), /100 MB/);
+  assert.throws(() => extractReplyJson(' '.repeat(200_001)), /200,000/);
+  assert.equal(extractReplyJson('{'.repeat(100_000)), null);
+  assert.equal(extractReplyJson('Reply: {unfinished {"result":{"estimated_messages":10}}').estimated_messages, 10);
+  const zip = makeZip([{ name: 'conversations.json', data: '[]' }]);
+  const [entry] = await listZip(zip);
+  await assert.rejects(readZipText(zip, { ...entry, size: 1 }), /size limit/);
+  await assert.rejects(readZipText(zip, entry, 1), /text limit/);
+  const split = makeZip([
+    { name: 'conversations.json', data: '[]' },
+    { name: 'conversations-1.json', data: '[]', declaredSize: 150 * 1024 * 1024 },
+  ]);
+  await assert.rejects(importFile(split), /text limit/);
+});
+
+test('security: viewer checks Host, ambiguous paths and symlinks before serving', async () => {
+  const root = join(home, 'viewer-test');
+  mkdirSync(root);
+  writeFileSync(join(root, 'index.html'), 'test viewer');
+  symlinkSync(join(home, '.claude'), join(root, 'link'), 'dir');
+  symlinkSync(join(home, '.claude', 'history.jsonl'), join(root, 'linked.txt'));
+  const server = await serveViewer({ root });
+  const status = (path, host) => new Promise((resolve, reject) => {
+    const req = httpGet({ hostname: '127.0.0.1', port: server.port, path, headers: { Host: host } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+  });
+  try {
+    for (const host of ['example.test', 'localhost', '127.0.0.1:0']) assert.equal(await status('/', host), 403);
+    for (const host of [`localhost:${server.port}`, `127.0.0.1:${server.port}`]) {
+      assert.equal(await status('/', host), 200);
+      for (const path of ['/linked.txt', '/link/history.jsonl', '/%00', '/%5Cindex.html', '/\\index.html']) {
+        assert.equal(await status(path, host), 404);
+      }
+    }
+  } finally {
+    await server.close();
+  }
 });

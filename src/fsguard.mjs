@@ -1,7 +1,7 @@
 // The only module allowed to touch user data. Everything is read-only and goes through
 // a hard-coded allowlist; every access is counted so the CLI can print a privacy audit.
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { basename, join, resolve, sep } from 'node:path';
+import { readFileSync, readdirSync, statSync, realpathSync, openSync, closeSync, constants, lstatSync } from 'node:fs';
+import { basename, relative, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 
 /** File names (basename) that may be opened. Anything else throws. */
@@ -85,12 +85,33 @@ export function createGuard({ home = homedir() } = {}) {
     return /^\.claude[_-][^/\\]+$/.test(rel);
   };
 
+  // Treat the selected home as the trust root (on macOS /tmp itself can be a symlink).
+  // Walk each component: comparing only the final realpath misses links that point back inside.
+  function safePath(path) {
+    if (!insideRoots(path) || path.split(/[\\/]/).includes('..')) return false;
+    const parts = relative(HOME, resolve(path)).split(sep);
+    try {
+      const root = realpathSync(HOME);
+      let current = root;
+      for (const part of parts) {
+        current = join(current, part);
+        if (lstatSync(current).isSymbolicLink()) return false;
+      }
+      return realpathSync(current) === join(root, ...parts);
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
+      return false;
+    }
+  }
+
   function check(path, allow) {
     const name = basename(path);
-    if (DENY.test(name) || !allow.some((rx) => rx.test(name)) || !insideRoots(path)) {
+    const allowed = !DENY.test(name) && allow.some((rx) => rx.test(name)) && safePath(path);
+    if (allowed === false) {
       audit.blocked++;
       throw new PrivacyError(`blocked by allowlist: ${name}`);
     }
+    return allowed;
   }
 
   const note = (source, bytes) => {
@@ -104,7 +125,7 @@ export function createGuard({ home = homedir() } = {}) {
   return {
     home: HOME,
     audit,
-    exists: (p) => insideRoots(p) && existsSync(p),
+    exists: (p) => safePath(p) === true,
 
     /** Merge the access counters of a guard that ran in a worker thread. */
     absorb(other) {
@@ -140,10 +161,15 @@ export function createGuard({ home = homedir() } = {}) {
 
     /** Read an allowlisted file fully. Returns a Buffer, or null if it does not exist. */
     readFile(path, source) {
-      check(path, ALLOW_FILE);
+      if (!check(path, ALLOW_FILE)) return null;
       let buf;
       try {
-        buf = readFileSync(path);
+        const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+        try {
+          buf = readFileSync(fd);
+        } finally {
+          closeSync(fd);
+        }
       } catch {
         return null;
       }
@@ -163,7 +189,7 @@ export function createGuard({ home = homedir() } = {}) {
 
     size(path) {
       try {
-        return statSync(path).size;
+        return safePath(path) && !DENY.test(basename(path)) ? statSync(path).size : null;
       } catch {
         return null;
       }
@@ -172,10 +198,11 @@ export function createGuard({ home = homedir() } = {}) {
     /** Recursively list *.jsonl (or files matching `match`) under an allowed root. Symlinks are not followed. */
     walk(dir, match = /\.jsonl$/) {
       const out = [];
-      if (!insideRoots(dir)) return out;
+      if (!safePath(dir)) return out;
       const stack = [dir];
       while (stack.length) {
         const d = stack.pop();
+        if (!safePath(d)) continue;
         let entries;
         try {
           entries = readdirSync(d, { withFileTypes: true });
@@ -193,8 +220,7 @@ export function createGuard({ home = homedir() } = {}) {
 
     /** Open an allowlisted SQLite database strictly read-only. Returns null when unavailable. */
     async openDb(path, source) {
-      check(path, ALLOW_DB);
-      if (!existsSync(path)) return null;
+      if (!check(path, ALLOW_DB)) return null;
       let DatabaseSync;
       try {
         quietSqliteWarning();
@@ -203,6 +229,7 @@ export function createGuard({ home = homedir() } = {}) {
         audit.sqliteUnavailable = true; // Node without node:sqlite: the CLI reports the source as skipped
         return null;
       }
+      if (!check(path, ALLOW_DB)) return null;
       let db;
       try {
         db = new DatabaseSync(path, { readOnly: true });

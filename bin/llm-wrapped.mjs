@@ -4,6 +4,7 @@ import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { viewerUrl } from '../src/hash.mjs';
 import { parseArgs } from 'node:util';
 
 /** The public viewer: a static page. The share link carries its data after the #, so the host never sees it. */
@@ -101,6 +102,13 @@ if (args.port !== undefined) {
   if (!(Number.isInteger(port) && port >= 0 && port <= 65535)) fail(`--port expects a number from 0 to 65535, got "${args.port}"`);
 }
 if (args.serve && args.url) fail('use either --serve (local viewer) or --url (deployed viewer), not both');
+if (args.url !== undefined) {
+  try {
+    viewerUrl(args.url);
+  } catch (error) {
+    fail(error.message);
+  }
+}
 let agent;
 if (args.inject !== undefined) {
   try {
@@ -279,10 +287,11 @@ if (promptToStdout) process.stdout.write(`${buildRoastPrompt(payload)}\n`);
 const interactive = process.stdout.isTTY && !jsonToStdout && !promptToStdout;
 // The default link is printed, not opened: a plain run never starts a browser session on its own.
 if ((served || args.url) && !args['no-open'] && interactive && hasData) {
+  const parsedUrl = viewerUrl(link);
   const [cmd, cmdArgs] =
-    process.platform === 'darwin' ? ['open', [link]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', link]] : ['xdg-open', [link]];
+    process.platform === 'darwin' ? ['open', [link]] : process.platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', parsedUrl.href]] : ['xdg-open', [link]];
   try {
-    const child = spawn(cmd, cmdArgs, { stdio: 'ignore', detached: true });
+    const child = spawn(cmd, cmdArgs, { stdio: 'ignore', detached: true, shell: false });
     child.on('error', () => {});
     child.unref();
   } catch {

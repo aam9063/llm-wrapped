@@ -1,7 +1,7 @@
 // Builds the copy-paste "Roast Me" prompt. It is generated from the aggregate payload ONLY:
 // nothing in here can contain prompt text, file paths or project names (unless the user opted in
 // to project names with --include-projects, in which case they are still left out of the roast).
-import { humanTokens } from './util.mjs';
+import { humanTokens } from './util.js';
 
 const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 const num = (n) => Math.round(n).toLocaleString('en-US');

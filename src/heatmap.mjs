@@ -1,5 +1,5 @@
 // The year heatmap: one digit per calendar day. Pure (no Node APIs), shared with the browser viewer.
-import { dayDiff } from './util.mjs';
+import { dayDiff } from './util.js';
 
 /**
  * One digit per calendar day of the year: '0' = inactive, '1'..'4' = quartile of that day's activity

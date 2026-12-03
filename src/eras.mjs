@@ -1,6 +1,6 @@
 // "Model Eras": month-by-month token mix across the top models (ready for a streamgraph / stacked
 // ribbon) plus auto-named era chapters derived from each month's dominant model.
-import { prettyModel, shortModel } from './util.mjs';
+import { prettyModel, shortModel } from './util.js';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TOP_MODELS = 6;

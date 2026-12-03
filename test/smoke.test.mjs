@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { rmSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, rmSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1021,4 +1021,41 @@ test('cli: full run on this machine leaks no profile names, secrets or paths', (
   assert.equal('top_projects_by_tokens' in payload, false);
   assert.equal(payload.eras.months.length, 12);
   assert.equal(payload.values.length, 6);
+});
+
+test('security: share decoding rejects excess encoded and expanded bytes', async () => {
+  await assert.rejects(decodeHash('#d=' + '.'.repeat(32_769)), /encoded size limit/);
+  const limit = 262_144;
+  // Two quotes count towards the JSON byte limit.
+  const exact = 'a'.repeat(limit - 2);
+  assert.equal(await decodeHash(await encodeHash(exact)), exact);
+  await assert.rejects(decodeHash(await encodeHash(exact + 'a')), /decompressed size limit/);
+});
+
+test('security: CLI rejects unsafe viewer URLs before accessing the home directory', () => {
+  for (const url of ['javascript:void(0)', 'file:///tmp/view', 'data:text/plain,test', '& calc', 'https://example.test/&calc']) {
+    const result = spawnSync(process.execPath, [CLI, '--url', url, '--no-open', '--home', home], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^llm-wrapped: --url expects/);
+    assert.equal(result.stdout, '');
+  }
+});
+
+test('security: allowlisted filenames and directories cannot redirect reads through symlinks', async () => {
+  const guard = createGuard({ home });
+  const outside = join(home, 'private-fixture');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'secret.jsonl'), 'private fixture');
+  const file = join(home, '.claude', 'alias.jsonl');
+  symlinkSync(join(outside, 'secret.jsonl'), file);
+  assert.throws(() => guard.readFile(file, 'test'), PrivacyError);
+  assert.equal(guard.size(file), null);
+  const sameRoot = join(home, '.codex', 'alias.jsonl');
+  symlinkSync(join(home, '.codex', 'auth.json'), sameRoot);
+  assert.throws(() => guard.readFile(sameRoot, 'test'), PrivacyError);
+  const dir = join(home, '.claude', 'linked-dir');
+  symlinkSync(outside, dir, 'dir');
+  assert.deepEqual(guard.walk(dir), []);
+  assert.equal(guard.exists(dir), false);
+  await assert.rejects(guard.openDb(join(dir, 'state.sqlite'), 'test'), PrivacyError);
 });

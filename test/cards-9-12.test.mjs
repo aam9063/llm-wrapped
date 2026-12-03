@@ -547,7 +547,7 @@ test('source files: pure ESM that a browser can load', () => {
   for (const name of ['rhythm.mjs', 'economy.mjs', 'awards.mjs']) {
     const code = src(name);
     const imports = [...code.matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-    for (const spec of imports) assert.match(spec, /^\.\/(?:rhythm|economy)\.mjs$/, `${name} imports ${spec}`);
+    for (const spec of imports) assert.match(spec, /^\.\/(?:rhythm|economy)\.js$/, `${name} imports ${spec}`);
     assert.ok(!/\bnode:|\brequire\s*\(|\bprocess\.|\bBuffer\b|__dirname|__filename|\bimport\s*\(/.test(code), `${name} uses a Node-only API`);
     assert.ok(!code.includes('—'), `${name} contains an em dash`);
     assert.ok(/^export /m.test(code), `${name} has exports`);

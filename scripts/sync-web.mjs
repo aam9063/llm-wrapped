@@ -24,11 +24,11 @@ export const WEB_MODULES = [
   ['awards.mjs', 'core/awards.js'],
 ];
 
-/** The browser copy of one source module: same code, `.js` import specifiers, a generated-file banner. */
+/** Keep browser-safe source byte-identical in Node and the deployed viewer. */
 export function webCopy(sourceName) {
   const code = readFileSync(join(ROOT, 'src', sourceName), 'utf8');
   if (/from\s+'node:|require\(/.test(code)) throw new Error(`${sourceName} uses Node APIs and cannot run in the browser`);
-  return `// GENERATED from src/${sourceName} by scripts/sync-web.mjs. Do not edit: change the source and re-run.\n${code.replace(/(from\s+'\.\/[\w-]+)\.mjs'/g, "$1.js'")}`;
+  return code;
 }
 
 /** Names of copies that differ from their source. */

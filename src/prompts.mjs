@@ -1,6 +1,6 @@
 // Privacy-safe prompt personality audit. Prompt text is scanned in memory and only COUNTS are
 // returned: no prompt text, no excerpts, no per-prompt records.
-import { localDay, localHour, localWeekday, bump } from './util.mjs';
+import { localDay, localHour, localWeekday, bump } from './util.js';
 
 // ----------------------------------------------------------------------------- dedupe
 const DEDUPE_CROSS_STORE_MS = 60_000;
@@ -151,7 +151,7 @@ export function detectLanguage(text) {
   const otherStrong = new Array(LANGS.length).fill(0);
   const otherRest = new Array(LANGS.length).fill(0);
   for (const m of flat(raw).match(WORD) ?? []) {
-    const w = m.replace(/^'+|'+$/g, '').replaceAll("'", '');
+    const w = m.replaceAll("'", '');
     if (!w) continue;
     nWords++;
     const f = WORD_FLAGS.get(w);
