@@ -1109,7 +1109,7 @@ test('cli: --handle travels in the link; --serve serves the viewer and prints a 
   const help = spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' }).stdout;
   assert.match(help, /--serve[\s\S]*--handle <@name>/);
   assert.match(help, /npx llm-wrapped \[options\]/);
-  assert.match(help, /default: https:\/\/wrapped\.afloresep\.com\)/);
+  assert.match(help, /default: https:\/\/afloresep\.github\.io\/llm-wrapped\)/);
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'llm-wrapped');
   assert.deepEqual(pkg.bin, { 'llm-wrapped': './bin/llm-wrapped.mjs' });
