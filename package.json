@@ -1,0 +1,42 @@
+{
+  "name": "llm-wrapped",
+  "version": "0.1.0",
+  "description": "Your year with AI coding agents, computed locally. Zero uploads, zero dependencies.",
+  "type": "module",
+  "bin": {
+    "llm-wrapped": "./bin/llm-wrapped.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./hash": "./src/hash.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    "web",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node ./bin/llm-wrapped.mjs",
+    "test": "node --test",
+    "pricing": "node scripts/build-pricing.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "ai",
+    "wrapped",
+    "claude-code",
+    "codex",
+    "opencode",
+    "gemini-cli",
+    "usage",
+    "tokens",
+    "cli",
+    "privacy"
+  ],
+  "license": "MIT"
+}

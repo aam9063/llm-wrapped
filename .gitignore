@@ -1,0 +1,5 @@
+node_modules/
+# your own stats: aggregate-only, but still yours. Not committed by default.
+sample-payload.json
+*.cpuprofile
+.DS_Store
