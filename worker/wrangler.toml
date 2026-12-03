@@ -1,0 +1,24 @@
+# LLM Wrapped — opt-in Community Matrix & Leaderboard API (Cloudflare Worker + D1).
+#
+# First deploy:
+#   npx wrangler d1 create llm-wrapped-matrix          # paste the id into database_id below
+#   npx wrangler d1 execute llm-wrapped-matrix --remote --file=./schema.sql
+#   npx wrangler secret put RATE_LIMIT_SALT              # any long random string (required: without it,
+#                                                        # POST / DELETE answer 503 server_misconfigured)
+#   npx wrangler deploy
+#
+# Local dev against the web app on localhost: set ALLOW_LOCALHOST = "true" in a .dev.vars file
+# (never in production).
+
+name = "llm-wrapped-matrix"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://wrapped.afloresep.com"
+ALLOW_LOCALHOST = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "llm-wrapped-matrix"
+database_id = "b11ae3f5-ae2d-4ddd-afb5-b8d466b27e6f"
