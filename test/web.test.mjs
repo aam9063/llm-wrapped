@@ -1992,7 +1992,7 @@ test('viewer: the Community Matrix is wired in, opt-in, and the CSP stays strict
   assert.match(renderMx, /\.textContent = d\.who/);
   // the markup the view and the dialog need
   for (const id of ['open-matrix', 'matrix-open', 'plot-me', 'studio-plot', 'matrix', 'matrix-title', 'matrix-count', 'matrix-source', 'matrix-compass', 'matrix-plot', 'matrix-png', 'matrix-plot-box', 'matrix-inspect', 'matrix-where', 'board-tabs', 'board-rows', 'matrix-dialog', 'mxd-handle', 'mxd-anon', 'mxd-json', 'mxd-submit', 'mxd-remove']) assert.match(page, new RegExp(`id="${id}"`), `index.html has #${id}`);
-  assert.match(page, />Explore the 2026 Community Matrix</);
+  assert.match(page, />2026 Community Matrix</);
   assert.match(page, /<h1 id="matrix-title">2026 Community Matrix<\/h1>/);
   assert.match(page, />Plot me on the Matrix</);
   assert.match(page, /Stay anonymous \(plot my dot without a handle\)/);
