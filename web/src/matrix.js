@@ -185,7 +185,7 @@ export function normalizeProvider(label) {
   if (/opencode/.test(s)) return 'OpenCode';
   if (/gemini|google/.test(s)) return 'Gemini';
   if (/grok|xai/.test(s)) return 'Grok';
-  if (/\bpi\b/.test(s)) return 'Pi';
+  if (s === 'pi' || s.includes('pi-coding-agent')) return 'Pi';
   return 'Other';
 }
 

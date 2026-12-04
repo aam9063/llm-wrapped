@@ -90,6 +90,14 @@ function homeWithPi() {
       }),
       // Other year: must not be counted anywhere.
       assistant({ ts: '2025-04-02T10:00:30.000Z', model: MODEL_A, input: 999_999, cacheRead: 0, output: 999 }),
+      // A hand-edited log can carry a non-array content: it must be skipped, never thrown on.
+      line({
+        type: 'message',
+        timestamp: '2026-04-02T10:00:40.000Z',
+        message: { role: 'assistant', model: MODEL_A, content: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      }),
+      // An unparsable line is skipped the same way.
+      'not json at all\n',
     ].join(''),
   );
 

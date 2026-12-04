@@ -76,7 +76,7 @@ export function readPi(guard, period) {
       }
       if (msg.role !== 'assistant') continue;
 
-      for (const part of msg.content ?? []) {
+      for (const part of Array.isArray(msg.content) ? msg.content : []) {
         if (!inPeriod || !part || part.type !== 'toolCall') continue;
         toolCalls++;
         if (SUBAGENT_TOOLS.has(part.name)) subagents++;
