@@ -5,6 +5,8 @@
 //       input, output, cacheRead, cacheWrite, reasoning, totalTokens,
 //       cost: { total, totalFromProvider } } } }
 // usage.totalTokens = input + output + cacheRead, so `input` already excludes cache reads.
+// usage.cost is ignored: every source is list-priced from the same snapshot, so the receipt's
+// LIST VALUE means one thing whatever tool the tokens came from.
 //
 // Harness injections (verification reminders, subagent notices, todo reminders) are written as
 // `type: 'custom_message'` records: they are skipped, because they are not something a person typed.
@@ -91,7 +93,6 @@ export function readPi(guard, period) {
       const out = num(usage.output);
       if (inp + cr + cw + out <= 0) continue;
       const model = typeof msg.model === 'string' && msg.model ? msg.model : 'unknown';
-      const billed = usage.cost && usage.cost.totalFromProvider ? usage.cost.total : null;
       records.push({
         ts,
         provider: 'pi',
@@ -106,8 +107,6 @@ export function readPi(guard, period) {
         session,
         day: localDay(ts),
         proj: { cwd: null }, // session directories encode project paths: never read them
-        // Only a provider-reported amount is a real bill; list pricing happens in pricing.mjs.
-        ...(typeof billed === 'number' && billed > 0 ? { costUsd: billed } : {}),
       });
       counted = true;
     }

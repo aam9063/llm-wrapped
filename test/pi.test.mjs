@@ -101,7 +101,7 @@ function homeWithPi() {
     ].join(''),
   );
 
-  // Session 2: a provider that reports its own billed amount.
+  // Session 2: a provider that reports its own billed amount, which is ignored (list pricing only).
   write(
     sessions,
     '2026-05-11T08-00-00-000Z_01a24011-bbbb.jsonl',
@@ -142,10 +142,10 @@ test('pi: counts per-message usage, counts only real prompts, and keeps text out
     assert.equal(a.output, 100);
     assert.equal(a.total, 1500);
 
-    // A provider-reported bill wins; a model with no published price stays at $0.
-    assert.equal(pi.models[MODEL_B].cost_usd, 0.25);
+    // The receipt is list value: Pi's own reported bill is ignored, so unpriced models stay at $0.
+    assert.equal(pi.models[MODEL_B].cost_usd, 0);
     assert.equal(pi.models[MODEL_A].cost_usd, 0);
-    assert.equal(pi.cost_usd, 0.25);
+    assert.equal(pi.cost_usd, 0);
 
     // Tool calls and subagents reach the headline counters.
     assert.equal(pi.api_calls_measured, 2);

@@ -174,9 +174,7 @@ export async function buildWrapped(options = {}) {
   };
 
   for (const r of records) {
-    // A provider-reported billed amount (Pi knows its own cost when totalFromProvider is true) wins
-    // over the list price; everything else is list-priced from the bundled snapshot.
-    const cost = r.costUsd ?? pricing.costOf(r.rawModel, r.inp, r.cr, r.cw, r.out, r.cw1h);
+    const cost = pricing.costOf(r.rawModel, r.inp, r.cr, r.cw, r.out, r.cw1h);
     account(r.provider, r.model, r.day, r, cost, false);
     prov.get(r.provider).tok.calls += r.calls ?? 1;
     hourTok[localHour(r.ts)] += total4(r);
@@ -610,7 +608,7 @@ export async function buildWrapped(options = {}) {
         opencode: opencode ? 'OpenCode SQLite store (per-message tokens)' : null,
         gemini: gemini ? 'Gemini CLI chat sessions (best effort)' : null,
         grok: grok ? 'Grok usage.json session ledgers and prompt_history.jsonl (counts only)' : null,
-        pi: pi ? 'Pi session transcripts (per-message usage, provider-reported cost when Pi knows it)' : null,
+        pi: pi ? 'Pi session transcripts (per-message usage, list-priced like every other source)' : null,
         t3: t3 ? 'T3 Code SQLite store: runs, sub-agents, tool calls, human prompts, and tokens for providers without their own token log' : null,
       },
       claude_estimate: est

@@ -57,7 +57,7 @@ the URL `#hash`, which browsers never send anywhere.
 | OpenCode | `~/.local/share/opencode/opencode.db` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json` (best effort) |
 | Grok | `~/.grok/agent-host/sessions/*/usage.json` (token ledger) and `~/.grok/sessions/*/prompt_history.jsonl` (counts only) |
-| Pi | `~/.pi/agent/sessions/**/*.jsonl` (per-message usage with provider-reported cost; counts only, no prompt text) |
+| Pi | `~/.pi/agent/sessions/**/*.jsonl` (per-message token usage; counts only, no prompt text) |
 | T3 Code | `~/.t3/userdata/statev2.sqlite`: agent runs, sub-agents, tool calls, prompts, and tokens for providers with no log of their own (Antigravity) |
 
 Missing tools are skipped. Cursor only appears when driven through T3 Code. The editor database stays closed. It stores credentials, and its bubble token counters are not a per-turn ledger.
