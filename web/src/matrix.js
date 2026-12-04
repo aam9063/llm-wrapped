@@ -12,7 +12,7 @@ import { MATRIX_API } from './matrix-config.js';
 
 export const MATRIX_YEAR = 2026;
 export const MATRIX_SOURCES = ['cli', 'export', 'memory'];
-export const PROVIDERS = ['Claude', 'Codex', 'Antigravity', 'OpenCode', 'Gemini', 'Grok', 'ChatGPT', 'Other'];
+export const PROVIDERS = ['Claude', 'Codex', 'Antigravity', 'OpenCode', 'Gemini', 'Grok', 'Pi', 'ChatGPT', 'Other'];
 export const SITE = 'wrapped.afloresep.com';
 const ID_KEY = 'llm-wrapped-matrix-id';
 const SUB_KEY = 'llm-wrapped-matrix-sub';
@@ -185,6 +185,7 @@ export function normalizeProvider(label) {
   if (/opencode/.test(s)) return 'OpenCode';
   if (/gemini|google/.test(s)) return 'Gemini';
   if (/grok|xai/.test(s)) return 'Grok';
+  if (/\bpi\b/.test(s)) return 'Pi';
   return 'Other';
 }
 
