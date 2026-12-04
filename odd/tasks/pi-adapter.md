@@ -74,3 +74,19 @@ Pricing snapshot is bare-id keyed (`src/pricing-data.mjs`); mismatch → `$0` pl
 Provider key `pi`, label `Pi`. Verified prices live in a hand-maintained table next to the generated
 snapshot, not inside `pricing-data.mjs`, so regeneration never loses them. Alias map stays explicit
 (`glm5.3-flash → glm-5.3-flash`) instead of fuzzy family matching.
+
+**L5 — work units (evidence)**
+- `8869333` U1 — adapter core, T1-T6 (398 authored lines).
+- `5d4a904` U2 — pricing, T7-T8.
+- `a52b8cb` U3 — viewer, worker allowlist, docs, T9.
+Slice boundary recorded: 498 authored lines over three commits on `aam9063/pi-update`; if this ships
+as a pull request it belongs in one PR (single behaviour, tests and docs alongside), not split.
+
+**L6 — verification**
+`node --test` → 137 tests, 133 pass, 4 fail. Those four fail identically on a worktree of the base
+commit `105f048` (`cli: --handle … --serve`, `cards-9-12.test.mjs`, `viewer: static, self-contained`,
+`viewer: the Community Matrix is wired in`), so they are pre-existing and untouched by this work.
+Differential check on the repository fixture home: payload leaves identical to the base except
+`meta.generated_at` and the new `provenance.sources.pi`, with `audit` byte-identical.
+Real data (this machine): Pi 9,420,174,882 tokens, $209.18 list value, 69 sessions, 55 active days,
+26,565 tool calls, 969 subagents, 1,785 human prompts.
