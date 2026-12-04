@@ -90,3 +90,25 @@ Differential check on the repository fixture home: payload leaves identical to t
 `meta.generated_at` and the new `provenance.sources.pi`, with `audit` byte-identical.
 Real data (this machine): Pi 9,420,174,882 tokens, $209.18 list value, 69 sessions, 55 active days,
 26,565 tool calls, 969 subagents, 1,785 human prompts.
+
+**L7 — native review (RDD on)**
+
+`assess` on `105f048..5eb15f8`: high risk (escalated item 5, delivery coupling), review due.
+Lineage `review-555470418415ad70`, tier medium, three lenses (risk, readability, reliability),
+`model_runs: 3` on the host relay. Outcome: **approved**, authority burned with
+`review.acknowledge-approved`. Advisory (non-blocking) findings:
+
+- R2-001 `web/src/matrix.js:186` — `\bpi\b` was fragile. Confirmed partially: it does not match
+  `api`, `script`, `copilot` or `pin`, but it did classify `pi-web-access` as `Pi`. Fixed in `e2bc307`
+  with an exact `pi` / `pi-coding-agent` match.
+- R2-002 `src/adapters/pi.mjs:38` — claims the `.jsonl` walk filter cannot match nested paths.
+  Disproven: `guard.walk` tests the basename, and the same expression returns all 69 real session
+  files. No change made.
+
+The independent verifier found one real defect beyond the reviewers: a `message.content` object
+(instead of an array) threw `TypeError: object is not iterable` and aborted the whole scan. Fixed in
+`e2bc307` with a fixture line that exercises it plus an unparsable line.
+
+`e2bc307` assessed separately (`5eb15f8..e2bc307`, 12 lines): medium, `reviewDue: false`
+(under budget), writer self-verification stands. Full suite after it: 137 tests, 133 pass, the same
+four pre-existing failures.
